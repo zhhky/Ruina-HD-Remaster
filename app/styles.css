@@ -3162,6 +3162,84 @@ kbd, .controls-bar strong {
   color: rgba(212, 200, 178, 0.62);
 }
 
+/* ---------- 纯键盘跨区聚焦态（室内快捷栏 / 右侧冒险手记 / 对话取消项） ---------- */
+.choice-btn.choice-cancel-btn {
+  opacity: 0.84;
+}
+.choice-btn.choice-cancel-btn:hover,
+.choice-btn.choice-cancel-btn.selected {
+  opacity: 1;
+}
+
+.indoor-action-dock.kb-active {
+  border-color: var(--gold-champagne);
+  box-shadow:
+    0 0 0 1px rgba(8, 10, 14, 0.78),
+    0 0 0 2px rgba(216, 179, 106, 0.34),
+    0 0 18px rgba(216, 179, 106, 0.32),
+    0 8px 22px rgba(6, 4, 2, 0.56);
+}
+.indoor-hud-btn.kb-focus,
+.indoor-hud-btn[data-action="rest"].kb-focus {
+  background: linear-gradient(180deg, rgba(96, 70, 44, 0.99) 0%, rgba(54, 39, 26, 0.99) 100%) !important;
+  border-color: #f6dc9b !important;
+  color: #fffaf0 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 218, 0.28),
+    0 0 0 2px rgba(232, 196, 120, 0.55),
+    0 0 14px rgba(232, 196, 120, 0.45) !important;
+  transform: translateY(-1px);
+}
+.indoor-hud-btn.kb-focus .indoor-btn-icon {
+  color: #ffe9b3;
+}
+.indoor-hud-btn.is-disabled.kb-focus {
+  background: linear-gradient(180deg, rgba(44, 39, 36, 0.92) 0%, rgba(26, 24, 24, 0.96) 100%) !important;
+  border-color: rgba(216, 179, 106, 0.78) !important;
+  color: rgba(232, 220, 198, 0.82) !important;
+  box-shadow:
+    0 0 0 2px rgba(216, 179, 106, 0.36),
+    0 0 10px rgba(216, 179, 106, 0.24) !important;
+  transform: none;
+}
+.indoor-hud-btn.is-disabled.kb-focus .indoor-btn-icon {
+  color: rgba(216, 179, 106, 0.72);
+}
+
+.folio-sidebar.kb-active .folio-page {
+  box-shadow:
+    0 0 0 2px rgba(216, 179, 106, 0.62),
+    0 0 22px rgba(216, 179, 106, 0.28),
+    0 12px 32px rgba(0, 0, 0, 0.48);
+}
+.folio-btn.kb-focus,
+.folio-btn.folio-btn-wide.kb-focus {
+  background: var(--leather-grain), var(--stage-walnut) !important;
+  background-size: var(--leather-grain-size), auto !important;
+  color: var(--paper-vellum) !important;
+  border-style: solid !important;
+  border-color: var(--gold-champagne) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(246, 230, 188, 0.32),
+    0 0 0 2px rgba(216, 179, 106, 0.52),
+    0 0 14px rgba(216, 179, 106, 0.38) !important;
+}
+.folio-btn.kb-focus i {
+  color: #ffe8ad !important;
+}
+#btn-mute.kb-focus {
+  background: var(--leather-grain), var(--stage-walnut) !important;
+  background-size: var(--leather-grain-size), auto !important;
+  color: #ffe8ad !important;
+  border-color: var(--gold-champagne) !important;
+  box-shadow: 0 0 0 2px rgba(216, 179, 106, 0.5), 0 0 10px rgba(216, 179, 106, 0.35) !important;
+}
+#btn-open-music-ingame.kb-focus {
+  color: var(--paper-vellum) !important;
+  border-color: var(--gold-champagne) !important;
+  box-shadow: 0 0 0 2px rgba(216, 179, 106, 0.5), 0 0 12px rgba(216, 179, 106, 0.35) !important;
+}
+
 /* ---------- 多分辨率 / 矮屏 / 窄屏适配（Batch 4: #12, #23, #29） ---------- */
 @media (max-width: 960px) {
   .battle-subdrawer-desc {

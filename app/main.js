@@ -248,9 +248,16 @@
       this.choiceSelectedIdx = 0;
       this.choiceItems = [];
       this.choiceCancelType = 0;
+      this.choiceHasCancelBtn = false;
       this.typingTimer = null;
       this.fullMessageHtml = '';
       this.isTyping = false;
+
+      // Main game screen keyboard focus zone: 'map' | 'indoor' | 'folio'
+      this.gameFocusZone = 'map';
+      this.indoorFocusIdx = 0;
+      this.folioFocusId = 'btn-save';
+      this._folioPrefCol = 0;
 
       this.keyWaitResolver = null;
       this.lastKeyCode = 0;
@@ -964,6 +971,7 @@
         this.choiceItems = [];
         this.choiceSelectedIdx = 0;
         this.choiceCancelType = 0;
+        this.choiceHasCancelBtn = false;
         r(-1);
       }
       if (this.keyWaitResolver) {
@@ -1023,6 +1031,7 @@
     resetTransientStageState() {
       this.stopEndingCredits();
       this.hideGameOver();
+      this.resetGameFocusZone();
       this.hideIndoorHud();
       this.hideDialogue();
       this.updateExpGauge(null);
@@ -1206,6 +1215,7 @@
         const prevMapId = this.state ? this.state.mapId : 0;
         this.stopEndingCredits();
         this.hideGameOver();
+        this.resetGameFocusZone();
         if ((prevMapId === 40 || prevMapId === 41) && mapId !== 40 && mapId !== 41) {
           this.pictures.clear();
           const picLayer = document.getElementById('picture-layer');
@@ -2738,11 +2748,13 @@
 
           // Draw player's ornate golden exploration cursor (translated by camera; also visible during scripted ferry/passage movement!)
           if (!this.interpreter.running || this._scriptMovingPlayer) {
+            const mapHasFocus = (this.gameFocusZone === 'map');
             const px = (this.state.playerX - cam.camX) * cw;
             const py = (this.state.playerY - cam.camY) * ch;
-            const pad = 4 - pulse * 1.5;
+            const pad = 4 - (mapHasFocus ? pulse * 1.5 : 0);
             // Astral-compass cursor: brass corner brackets + faint inner hairline (no heavy box)
             ctx.save();
+            if (!mapHasFocus) ctx.globalAlpha = 0.28;
             const bx = px + pad, by = py + pad, bw = cw - pad * 2, bh = ch - pad * 2;
             const arm = Math.max(6, Math.min(bw, bh) * 0.32);
             const drawBrackets = () => {
@@ -2780,6 +2792,9 @@
     }
 
     hideIndoorHud() {
+      if (this.gameFocusZone === 'indoor') {
+        this.setGameFocusZone('map');
+      }
       if (!this._indoorHudVisible && !this._indoorHudSig) return;
       const hud = document.getElementById('indoor-hud');
       if (hud) {
@@ -2788,6 +2803,358 @@
       }
       this._indoorHudVisible = false;
       this._indoorHudSig = '';
+    }
+
+    getIndoorHudButtons() {
+      const hud = document.getElementById('indoor-hud');
+      const dock = document.getElementById('indoor-action-dock');
+      if (!hud || !dock || hud.classList.contains('hidden') || hud.classList.contains('busy') || dock.classList.contains('hidden')) {
+        return [];
+      }
+      return Array.from(dock.querySelectorAll('.indoor-hud-btn'));
+    }
+
+    getIndoorDockRectOnCanvas() {
+      const btns = this.getIndoorHudButtons();
+      if (btns.length === 0) return null;
+      const canvas = document.getElementById('map-canvas');
+      const dock = document.getElementById('indoor-action-dock');
+      if (!canvas || !dock) return null;
+      const cr = canvas.getBoundingClientRect();
+      const dr = dock.getBoundingClientRect();
+      if (cr.width <= 0 || cr.height <= 0 || dr.width <= 0 || dr.height <= 0) return null;
+      return {
+        left: dr.left - cr.left,
+        top: dr.top - cr.top,
+        right: dr.right - cr.left,
+        bottom: dr.bottom - cr.top,
+        canvasRect: cr
+      };
+    }
+
+    isTileInsideIndoorDock(tx, ty) {
+      const rect = this.getIndoorDockRectOnCanvas();
+      if (!rect) return false;
+      const cam = this.getCameraOffset();
+      const cw = rect.canvasRect.width / cam.viewCols;
+      const ch = rect.canvasRect.height / cam.viewRows;
+      const cx = (tx - cam.camX + 0.5) * cw;
+      const cy = (ty - cam.camY + 0.5) * ch;
+      return cx >= rect.left - 4 && cx <= rect.right + 4 && cy >= rect.top - 4 && cy <= rect.bottom + 4;
+    }
+
+    findNearestIndoorBtnIdxForTile(tx) {
+      const btns = this.getIndoorHudButtons();
+      if (btns.length === 0) return 0;
+      const canvas = document.getElementById('map-canvas');
+      if (!canvas) return 0;
+      const cr = canvas.getBoundingClientRect();
+      if (cr.width <= 0) return 0;
+      const cam = this.getCameraOffset();
+      const tileCenterX = cr.left + ((tx - cam.camX + 0.5) / cam.viewCols) * cr.width;
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      btns.forEach((btn, i) => {
+        const br = btn.getBoundingClientRect();
+        const bx = br.left + br.width / 2;
+        const d = Math.abs(bx - tileCenterX);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      });
+      return bestIdx;
+    }
+
+    moveCursorOutOfIndoorDock(dir) {
+      if (!this.currentMap || !this.state) return;
+      const cam = this.getCameraOffset();
+      const minY = cam.fixedViewportPano ? Math.floor(cam.camY) : 0;
+      const maxW = (this.currentMap.width || 20) - 1;
+      const maxH = (this.currentMap.height || 15) - 1;
+      const rect = this.getIndoorDockRectOnCanvas();
+      const btns = this.getIndoorHudButtons();
+      if (!rect) return;
+      const cw = rect.canvasRect.width / cam.viewCols;
+      const ch = rect.canvasRect.height / cam.viewRows;
+
+      let targetX = this.state.playerX;
+      let targetY = this.state.playerY;
+
+      if (dir === 'up') {
+        const btn = btns[Math.max(0, Math.min(btns.length - 1, this.indoorFocusIdx || 0))];
+        if (btn) {
+          const br = btn.getBoundingClientRect();
+          const relX = (br.left + br.width / 2) - rect.canvasRect.left;
+          targetX = Math.max(0, Math.min(maxW, Math.floor(cam.camX + relX / cw)));
+        }
+        targetY = Math.max(minY, Math.min(maxH, Math.floor(cam.camY + rect.top / ch)));
+        while (targetY > minY && this.isTileInsideIndoorDock(targetX, targetY)) {
+          targetY--;
+        }
+      } else if (dir === 'left') {
+        targetY = Math.max(minY, Math.min(maxH, Math.floor(cam.camY + (rect.top + rect.bottom) / 2 / ch)));
+        targetX = Math.max(0, Math.min(maxW, Math.floor(cam.camX + rect.left / cw)));
+        while (targetX > 0 && this.isTileInsideIndoorDock(targetX, targetY)) {
+          targetX--;
+        }
+      }
+
+      if (!this.isTileBlockedOnMap(targetX, targetY) && !this.isTileInsideIndoorDock(targetX, targetY)) {
+        this.state.playerX = targetX;
+        this.state.playerY = targetY;
+      }
+    }
+
+    getFolioGrid() {
+      return [
+        ['btn-mute', 'btn-open-music-ingame'],
+        ['btn-menu', 'btn-submenu'],
+        ['btn-save', 'btn-load'],
+        ['btn-return-title']
+      ];
+    }
+
+    setGameFocusZone(zone, opts = {}) {
+      const nextZone = (zone === 'indoor' || zone === 'folio') ? zone : 'map';
+      if (nextZone === 'indoor') {
+        const btns = this.getIndoorHudButtons();
+        if (btns.length === 0) {
+          this.gameFocusZone = 'map';
+        } else {
+          this.gameFocusZone = 'indoor';
+          if (typeof opts.indoorIdx === 'number') {
+            this.indoorFocusIdx = Math.max(0, Math.min(btns.length - 1, opts.indoorIdx));
+          } else {
+            this.indoorFocusIdx = Math.max(0, Math.min(btns.length - 1, this.indoorFocusIdx || 0));
+          }
+        }
+      } else if (nextZone === 'folio') {
+        this.gameFocusZone = 'folio';
+        if (typeof opts.folioId === 'string' && opts.folioId) {
+          this.folioFocusId = opts.folioId;
+        } else if (!this.folioFocusId || !document.getElementById(this.folioFocusId)) {
+          this.folioFocusId = 'btn-save';
+        }
+        const grid = this.getFolioGrid();
+        for (const row of grid) {
+          const ci = row.indexOf(this.folioFocusId);
+          if (ci >= 0) {
+            if (row.length > 1) this._folioPrefCol = ci;
+            break;
+          }
+        }
+      } else {
+        this.gameFocusZone = 'map';
+      }
+      this.refreshGameFocusUI();
+    }
+
+    resetGameFocusZone() {
+      this.gameFocusZone = 'map';
+      this.refreshGameFocusUI();
+    }
+
+    refreshGameFocusUI() {
+      const dock = document.getElementById('indoor-action-dock');
+      const sidebar = document.querySelector('.folio-sidebar');
+      if (dock) {
+        dock.classList.remove('kb-active');
+        dock.querySelectorAll('.kb-focus').forEach((el) => el.classList.remove('kb-focus'));
+      }
+      if (sidebar) {
+        sidebar.classList.remove('kb-active');
+        sidebar.querySelectorAll('.kb-focus').forEach((el) => el.classList.remove('kb-focus'));
+      }
+
+      if (!this.inGame || this.activeModal || this.battleEngine.active || this.dialogueResolver || this.choiceResolver || this.isCraftMap()) {
+        return;
+      }
+
+      if (this.gameFocusZone === 'indoor') {
+        const btns = this.getIndoorHudButtons();
+        if (btns.length === 0) {
+          this.gameFocusZone = 'map';
+          return;
+        }
+        this.indoorFocusIdx = Math.max(0, Math.min(btns.length - 1, this.indoorFocusIdx || 0));
+        if (dock) dock.classList.add('kb-active');
+        btns[this.indoorFocusIdx].classList.add('kb-focus');
+      } else if (this.gameFocusZone === 'folio') {
+        const el = document.getElementById(this.folioFocusId) || document.getElementById('btn-save');
+        if (el) {
+          this.folioFocusId = el.id;
+          if (sidebar) sidebar.classList.add('kb-active');
+          el.classList.add('kb-focus');
+          if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+        } else {
+          this.gameFocusZone = 'map';
+        }
+      }
+    }
+
+    handleIndoorHudKey(e) {
+      const btns = this.getIndoorHudButtons();
+      if (btns.length === 0) {
+        this.resetGameFocusZone();
+        return false;
+      }
+      const k = e.key;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        e.preventDefault();
+        if (this.indoorFocusIdx > 0) {
+          this.indoorFocusIdx -= 1;
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        } else {
+          this.moveCursorOutOfIndoorDock('left');
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 45);
+          this.setGameFocusZone('map');
+        }
+        return true;
+      }
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        e.preventDefault();
+        if (this.indoorFocusIdx < btns.length - 1) {
+          this.indoorFocusIdx += 1;
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        } else {
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.setGameFocusZone('folio', { folioId: 'btn-save' });
+        }
+        return true;
+      }
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        this.moveCursorOutOfIndoorDock('up');
+        window.RuinaAudio.playSE(this.getSystemSe('cursor'), 45);
+        this.setGameFocusZone('map');
+        return true;
+      }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        return true;
+      }
+      if (k === 'Tab') {
+        e.preventDefault();
+        window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+        this.setGameFocusZone('folio', { folioId: 'btn-save' });
+        return true;
+      }
+      if (k === 'Escape' || k === 'x' || k === 'X') {
+        e.preventDefault();
+        this.moveCursorOutOfIndoorDock('up');
+        window.RuinaAudio.playSE(this.getSystemSe('cancel'), 55);
+        this.setGameFocusZone('map');
+        return true;
+      }
+      if (k === 'Enter' || k === ' ' || k === 'z' || k === 'Z') {
+        e.preventDefault();
+        const cur = btns[Math.max(0, Math.min(btns.length - 1, this.indoorFocusIdx || 0))];
+        if (cur) {
+          cur.click();
+          if (document.activeElement === cur) cur.blur();
+        }
+        return true;
+      }
+      if (k === 'Shift') {
+        e.preventDefault();
+        this.resetGameFocusZone();
+        this.openSubmenu();
+        return true;
+      }
+      return false;
+    }
+
+    handleFolioKey(e) {
+      const k = e.key;
+      const grid = this.getFolioGrid();
+      let rowIdx = 2;
+      let colIdx = 0;
+      for (let r = 0; r < grid.length; r++) {
+        const c = grid[r].indexOf(this.folioFocusId);
+        if (c >= 0) {
+          rowIdx = r;
+          colIdx = c;
+          break;
+        }
+      }
+
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        if (rowIdx > 0) {
+          const nextRow = grid[rowIdx - 1];
+          const nextCol = Math.min(nextRow.length - 1, this._folioPrefCol || 0);
+          this.folioFocusId = nextRow[nextCol];
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        }
+        return true;
+      }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        if (rowIdx < grid.length - 1) {
+          const nextRow = grid[rowIdx + 1];
+          const nextCol = Math.min(nextRow.length - 1, this._folioPrefCol || 0);
+          this.folioFocusId = nextRow[nextCol];
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        }
+        return true;
+      }
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        e.preventDefault();
+        const curRow = grid[rowIdx];
+        if (colIdx < curRow.length - 1) {
+          this._folioPrefCol = colIdx + 1;
+          this.folioFocusId = curRow[colIdx + 1];
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        }
+        return true;
+      }
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        e.preventDefault();
+        if (colIdx > 0) {
+          this._folioPrefCol = colIdx - 1;
+          this.folioFocusId = grid[rowIdx][colIdx - 1];
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          this.refreshGameFocusUI();
+        } else {
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 45);
+          this.setGameFocusZone('map');
+        }
+        return true;
+      }
+      if (k === 'Tab') {
+        e.preventDefault();
+        window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+        this.setGameFocusZone('map');
+        return true;
+      }
+      if (k === 'Escape' || k === 'x' || k === 'X') {
+        e.preventDefault();
+        window.RuinaAudio.playSE(this.getSystemSe('cancel'), 55);
+        this.setGameFocusZone('map');
+        return true;
+      }
+      if (k === 'Enter' || k === ' ' || k === 'z' || k === 'Z') {
+        e.preventDefault();
+        const el = document.getElementById(this.folioFocusId);
+        if (el) {
+          el.click();
+          if (document.activeElement === el) el.blur();
+        }
+        return true;
+      }
+      if (k === 'Shift') {
+        e.preventDefault();
+        this.resetGameFocusZone();
+        this.openSubmenu();
+        return true;
+      }
+      return false;
     }
 
     syncIndoorHud(nodes) {
@@ -2840,6 +3207,9 @@
         this._indoorHudVisible = true;
       }
       hud.classList.toggle('busy', isBusy);
+      if (isBusy && this.gameFocusZone === 'indoor') {
+        this.setGameFocusZone('map');
+      }
 
       const sig = `${this.state ? this.state.mapId : 0}|${canFormParty ? 1 : 0}|${buttons.map((b) => `${b.ev.id}:${b.info.key}:${b.info.enabled ? 1 : 0}`).join(',')}`;
       if (sig === this._indoorHudSig) return;
@@ -2849,7 +3219,7 @@
       dock.classList.toggle('hidden', buttons.length === 0);
 
       dock.innerHTML = '';
-      for (const { ev, info } of buttons) {
+      buttons.forEach(({ ev, info }, btnIdx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'indoor-hud-btn' + (info.enabled ? '' : ' is-disabled');
@@ -2858,12 +3228,21 @@
         if (!info.enabled) btn.setAttribute('aria-disabled', 'true');
         const iconSvg = INDOOR_HUD_ICONS[info.key] || '';
         btn.innerHTML = `<span class="indoor-btn-icon" aria-hidden="true">${iconSvg}</span><span>${info.label}</span>`;
+        btn.addEventListener('mouseenter', () => {
+          if (this.gameFocusZone === 'indoor') {
+            this.indoorFocusIdx = btnIdx;
+            this.refreshGameFocusUI();
+          }
+        });
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           btn.blur();
           this.triggerIndoorHudEvent(ev, info);
         });
         dock.appendChild(btn);
+      });
+      if (this.gameFocusZone === 'indoor') {
+        this.refreshGameFocusUI();
       }
     }
 
@@ -3441,6 +3820,7 @@
     showMessage(rawText) {
       const { plain, html } = this.formatRmHtml(rawText);
       if (!plain) return Promise.resolve();
+      if (this.gameFocusZone !== 'map') this.resetGameFocusZone();
 
       // Add concise important narration to travel diary
       if (plain.length > 6 && !plain.startsWith('※')) {
@@ -3521,6 +3901,8 @@
       this.choiceItems = rawChoices;
       this.choiceSelectedIdx = 0;
       this.choiceCancelType = cancelType;
+      this.choiceHasCancelBtn = (cancelType === 5);
+      if (this.gameFocusZone !== 'map') this.resetGameFocusZone();
 
       return new Promise((resolve) => {
         this.choiceResolver = resolve;
@@ -3538,13 +3920,17 @@
           };
           choicesEl.appendChild(btn);
         });
-        // When RM2K cancelType === 5 (custom cancel branch, e.g. summon menus & Shift submenu),
-        // expose a clickable Cancel button alongside Esc/X so mouse-only players can cancel cleanly!
+        // When RM2K cancelType === 5 (custom cancel branch, e.g. summon menus, shop/setting prompts & Shift submenu),
+        // expose a keyboard-navigable & clickable Cancel button alongside Esc/X!
         if (cancelType === 5) {
+          const cancelIdx = rawChoices.length;
           const cbtn = document.createElement('button');
-          cbtn.className = 'choice-btn';
-          cbtn.style.opacity = '0.82';
+          cbtn.className = 'choice-btn choice-cancel-btn';
           cbtn.textContent = '✕ 取消';
+          cbtn.onmouseenter = () => {
+            this.choiceSelectedIdx = cancelIdx;
+            this.updateChoiceSelectionUI();
+          };
           cbtn.onclick = (e) => {
             e.stopPropagation();
             this.cancelChoice();
@@ -3575,6 +3961,7 @@
       window.RuinaAudio.playSE(this.getSystemSe('decision'), 70);
       const r = this.choiceResolver;
       this.choiceResolver = null;
+      this.choiceHasCancelBtn = false;
       this.hideDialogue();
       r(idx);
     }
@@ -3584,6 +3971,7 @@
       window.RuinaAudio.playSE(this.getSystemSe('cancel'), 70);
       const r = this.choiceResolver;
       this.choiceResolver = null;
+      this.choiceHasCancelBtn = false;
       this.hideDialogue();
       // RM2K cancelType: 1..4 -> choice index 0..3, 5 -> cancel branch (4)
       r(this.choiceCancelType === 5 ? 4 : this.choiceCancelType - 1);
@@ -3892,6 +4280,10 @@
 
     refreshModalFocus() {
       document.querySelectorAll('.kb-focus').forEach((el) => el.classList.remove('kb-focus'));
+      const dock = document.getElementById('indoor-action-dock');
+      if (dock) dock.classList.remove('kb-active');
+      const sidebar = document.querySelector('.folio-sidebar');
+      if (sidebar) sidebar.classList.remove('kb-active');
       const hasTabs = (this.activeModal === 'menu' || this.activeModal === 'shop');
       if (hasTabs && this.modalFocusZone === 'tabs') {
         const tabSel = this.activeModal === 'menu' ? '#menu-tabs .tab-btn.active' : '#shop-tabs .tab-btn.active';
@@ -4162,7 +4554,10 @@
           if (this.activeModal === 'menu') this.activeModal = null;
           if (this.activeModalCloseFn === close) this.activeModalCloseFn = null;
           resolve();
-          if (!silent) this._flushDeferredAutoCheck();
+          if (!silent) {
+            this.refreshGameFocusUI();
+            this._flushDeferredAutoCheck();
+          }
         };
         this.activeModalCloseFn = close;
         document.getElementById('btn-close-menu').onclick = () => close(false);
@@ -5984,7 +6379,10 @@
           if (this.activeModal === 'save') this.activeModal = null;
           if (this.activeModalCloseFn === close) this.activeModalCloseFn = null;
           resolve();
-          if (!silent) this._flushDeferredAutoCheck();
+          if (!silent) {
+            this.refreshGameFocusUI();
+            this._flushDeferredAutoCheck();
+          }
         };
         this.activeModalCloseFn = close;
 
@@ -6150,6 +6548,7 @@
           if (!this.inGame) {
             window.RuinaAudio.stopBGM(250);
           } else {
+            this.refreshGameFocusUI();
             this._flushDeferredAutoCheck();
           }
         }
@@ -6336,12 +6735,32 @@
 
       const volSlider = document.getElementById('bgm-volume');
       volSlider.oninput = () => window.RuinaAudio.setVolume(volSlider.value / 100);
+      volSlider.onchange = () => volSlider.blur();
       document.getElementById('btn-mute').onclick = () => {
         const m = window.RuinaAudio.toggleMute();
         const muteBtn = document.getElementById('btn-mute');
         muteBtn.textContent = '♪';
         muteBtn.classList.toggle('is-muted', !!m);
       };
+
+      // Sync mouse hover on folio sidebar buttons when keyboard focus is inside the folio panel
+      const folioGrid = this.getFolioGrid();
+      folioGrid.forEach((row) => {
+        row.forEach((btnId, colIdx) => {
+          const btnEl = document.getElementById(btnId);
+          if (!btnEl) return;
+          btnEl.addEventListener('mouseenter', () => {
+            if (this.gameFocusZone === 'folio') {
+              this.folioFocusId = btnId;
+              if (row.length > 1) this._folioPrefCol = colIdx;
+              this.refreshGameFocusUI();
+            }
+          });
+          btnEl.addEventListener('click', () => {
+            if (document.activeElement === btnEl) btnEl.blur();
+          });
+        });
+      });
 
       // Dialogue click-to-advance (ignore clicks on scrollbar gutter when dialogue overflows on compact screens)
       document.getElementById('dialogue-overlay').onclick = (e) => {
@@ -6417,6 +6836,7 @@
 
       canvas.addEventListener('click', async (e) => {
         if (!this.inGame || this._loadingMap || this.activeModal) return;
+        if (this.gameFocusZone !== 'map') this.resetGameFocusZone();
         if (this.keyWaitResolver) {
           const r = this.keyWaitResolver;
           this.keyWaitResolver = null;
@@ -6503,19 +6923,24 @@
         }
 
         if (this.choiceResolver) {
-          if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          const totalChoices = this.choiceItems.length + (this.choiceHasCancelBtn ? 1 : 0);
+          if (totalChoices > 0 && (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W')) {
             e.preventDefault();
-            this.choiceSelectedIdx = (this.choiceSelectedIdx - 1 + this.choiceItems.length) % this.choiceItems.length;
+            this.choiceSelectedIdx = (this.choiceSelectedIdx - 1 + totalChoices) % totalChoices;
             window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
             this.updateChoiceSelectionUI();
-          } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          } else if (totalChoices > 0 && (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S')) {
             e.preventDefault();
-            this.choiceSelectedIdx = (this.choiceSelectedIdx + 1) % this.choiceItems.length;
+            this.choiceSelectedIdx = (this.choiceSelectedIdx + 1) % totalChoices;
             window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
             this.updateChoiceSelectionUI();
           } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'z' || e.key === 'Z') {
             e.preventDefault();
-            this.confirmChoice(this.choiceSelectedIdx);
+            if (this.choiceHasCancelBtn && this.choiceSelectedIdx === this.choiceItems.length) {
+              this.cancelChoice();
+            } else {
+              this.confirmChoice(this.choiceSelectedIdx);
+            }
           } else if (e.key === 'Escape' || e.key === 'x' || e.key === 'X') {
             e.preventDefault();
             this.cancelChoice();
@@ -6574,10 +6999,33 @@
           return;
         }
 
+        // Route keyboard focus to Bottom-right Indoor Quick Dock or Right Adventurer's Codex when active
+        if (this.gameFocusZone === 'indoor') {
+          this.handleIndoorHudKey(e);
+          return;
+        }
+        if (this.gameFocusZone === 'folio') {
+          this.handleFolioKey(e);
+          return;
+        }
+
+        // Tab: quick keyboard focus cycle between Map -> Indoor Dock (if visible) -> Adventurer's Codex (Save/Load)
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+          if (this.getIndoorHudButtons().length > 0) {
+            this.setGameFocusZone('indoor', { indoorIdx: 0 });
+          } else {
+            this.setGameFocusZone('folio', { folioId: 'btn-save' });
+          }
+          return;
+        }
+
         const camNow = this.getCameraOffset();
         const minY = camNow.fixedViewportPano ? Math.floor(camNow.camY) : 0;
         const maxW = (this.currentMap.width || 20) - 1;
         const maxH = (this.currentMap.height || 15) - 1;
+        const inTrapRoom = this.isInTrapRouteRoom();
         let moved = false;
         let nextX = this.state.playerX;
         let nextY = this.state.playerY;
@@ -6586,11 +7034,23 @@
         if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
           e.preventDefault(); nextY = Math.max(minY, this.state.playerY - 1); triedMove = true;
         } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-          e.preventDefault(); nextY = Math.min(maxH, this.state.playerY + 1); triedMove = true;
+          e.preventDefault();
+          if (!inTrapRoom && this.state.playerY >= maxH && this.getIndoorHudButtons().length > 0) {
+            window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+            this.setGameFocusZone('indoor', { indoorIdx: this.findNearestIndoorBtnIdxForTile(this.state.playerX) });
+            return;
+          }
+          nextY = Math.min(maxH, this.state.playerY + 1); triedMove = true;
         } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
           e.preventDefault(); nextX = Math.max(0, this.state.playerX - 1); triedMove = true;
         } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-          e.preventDefault(); nextX = Math.min(maxW, this.state.playerX + 1); triedMove = true;
+          e.preventDefault();
+          if (!inTrapRoom && this.state.playerX >= maxW) {
+            window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+            this.setGameFocusZone('folio', { folioId: 'btn-save' });
+            return;
+          }
+          nextX = Math.min(maxW, this.state.playerX + 1); triedMove = true;
         } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'z' || e.key === 'Z') {
           e.preventDefault();
           await this.triggerEventAt(this.state.playerX, this.state.playerY, false);
@@ -6609,6 +7069,11 @@
         }
 
         if (triedMove && (nextX !== this.state.playerX || nextY !== this.state.playerY)) {
+          if (!inTrapRoom && this.isTileInsideIndoorDock(nextX, nextY) && !this.findInteractiveEventAt(nextX, nextY)) {
+            window.RuinaAudio.playSE(this.getSystemSe('cursor'), 50);
+            this.setGameFocusZone('indoor', { indoorIdx: this.findNearestIndoorBtnIdxForTile(nextX) });
+            return;
+          }
           if (!this.isTileBlockedOnMap(nextX, nextY)) {
             this.state.playerX = nextX;
             this.state.playerY = nextY;
