@@ -4,6 +4,9 @@
 )
 
 $ErrorActionPreference = 'Stop'
+try {
+    $Host.UI.RawUI.WindowTitle = "《废都物语》高清重制版 — 原版数据一键提取器"
+} catch {}
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $root = Split-Path -Parent $PSScriptRoot
